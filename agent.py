@@ -2,13 +2,16 @@
 
 决策顺序：菜单逃脱 -> commit 窗口 -> 卡死/VLM -> 编译返回。
 
-日志开关：Agent(verbose=True) 会输出大量诊断日志（每步的输入/输出/中间态），
-方便定位问题；默认 verbose=False 只输出关键动作。
+日志：
+    Agent(verbose=True)            屏幕打印大量诊断日志
+    Agent(log_file="agent.log")    所有日志(含诊断)写入文件，带时间戳
+    两者可同时开：Agent(verbose=True, log_file="agent.log")
 """
 import hashlib
 import io
 import time
 from collections import deque
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -23,9 +26,16 @@ from .vision import GameAreaCropper, Scene
 
 
 class Agent:
-    def __init__(self, verbose=False):
-        """verbose=True 打开大量诊断日志。"""
+    def __init__(self, verbose=False, log_file=None):
+        """verbose=True 屏幕打印大量诊断；log_file 指定文件路径则所有日志写文件。"""
         self.verbose = verbose
+        self.log_file = log_file
+        self._fh = None
+        if self.log_file:
+            p = Path(self.log_file)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            self._fh = open(str(p), "a", encoding="utf-8")
+
         self.brain = HFBackend()
         self.enable_start_step = True
         self.enable_crop = True
@@ -44,10 +54,24 @@ class Agent:
         self._new_game(None)
 
     # ---------- 日志 ----------
-    def _log(self, *args):
-        """统一日志出口：verbose=False 时静默（不打印诊断信息）。"""
-        if self.verbose:
-            print(*args)
+    def _emit(self, *args, always=False):
+        """统一日志出口：带时间戳。
+
+        - 文件：只要设了 log_file，所有日志(含诊断)都写文件；
+        - 屏幕：always=True 的关键动作始终打印；诊断日志仅在 verbose=True 时打印。
+        """
+        msg = " ".join(str(a) for a in args)
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        if always or self.verbose:
+            print(line)
+        if self._fh is not None:
+            self._fh.write(line + "\n")
+            self._fh.flush()
+
+    def close(self):
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
 
     # ---------- 状态初始化 ----------
     def _new_game(self, info):
@@ -88,13 +112,12 @@ class Agent:
         self.last_elapsed = float("inf")
         self.desc = None
 
-        # verbose 诊断：打印解析出的游戏画像
-        self._log(f"\n[新游戏] epoch={self.epoch} 宽x高={self.width}x{self.height}")
-        self._log(f"[新游戏] 描述: {self.desc_text[:100]}")
-        self._log(f"[新游戏] 操作: {self.controls_text[:100]}")
-        self._log(f"[新游戏] 方向键={self.brief.arrows} WASD={self.brief.wasd} "
-                  f"鼠标={self.brief.mouse} 开始键={self.brief.start_keys} "
-                  f"移动键={self.brief.move_keys}")
+        self._emit(f"\n[新游戏] epoch={self.epoch} 宽x高={self.width}x{self.height}")
+        self._emit(f"[新游戏] 描述: {self.desc_text[:100]}")
+        self._emit(f"[新游戏] 操作: {self.controls_text[:100]}")
+        self._emit(f"[新游戏] 方向键={self.brief.arrows} WASD={self.brief.wasd} "
+                   f"鼠标={self.brief.mouse} 开始键={self.brief.start_keys} "
+                   f"明确开始键={self.brief.explicit_start_keys} 移动键={self.brief.move_keys}")
 
     @staticmethod
     def _small_gray(img):
@@ -121,13 +144,13 @@ class Agent:
         prog_left = float(getattr(obs, "program_left_s", 0.0) or 0.0)
         held = getattr(obs, "held", None) or {}
 
-        self._log(f"\n[step #{self.steps}] t={el:.1f}s prog_left={prog_left:.1f}s "
-                  f"held={held} mode={self.mode}")
+        self._emit(f"\n[step #{self.steps}] t={el:.1f}s prog_left={prog_left:.1f}s "
+                   f"held={held} mode={self.mode}")
 
         if self.table is None or id(tools) != self._tools_id:
             self.table = QwenToolTable(tools)
             self._tools_id = id(tools)
-            self._log(f"[step] 工具表已更新，可用工具={list(self.table.schemas.keys())}")
+            self._emit(f"[step] 工具表已更新，可用工具={list(self.table.schemas.keys())}")
 
         # 新游戏检测
         if desc != self.desc:
@@ -149,16 +172,16 @@ class Agent:
         self.frames.append((el, raw_img))
         self.steps += 1
 
-        # 【bug修复】把画面变化回填到上一步日志，供 VLM 反馈和 _last_good 使用
+        # 把画面变化回填到上一步日志，供 VLM 反馈和 _last_good 使用
         if self.log and self.log[-1]["change"] is None:
             self.log[-1]["change"] = delta
 
-        self._log(f"[step] 画面尺寸={frame.size} delta={delta:.4f} frozen={self.frozen} "
-                  f"static_s={static_s:.1f}s")
+        self._emit(f"[step] 画面尺寸={frame.size} delta={delta:.4f} frozen={self.frozen} "
+                   f"static_s={static_s:.1f}s")
 
         # 裁剪更新
         self.cropper.update(frame, self.width, self.height)
-        self._log(f"[step] 裁剪框={self.cropper.box}")
+        self._emit(f"[step] 裁剪框={self.cropper.box}")
 
         # 1) 菜单逃脱（最高优先，不用 VLM）
         if self.start_mgr is not None:
@@ -168,20 +191,20 @@ class Agent:
             if res is not None:
                 act, label = res
                 if act.tool == "skip":
-                    self._log(f"[step] 菜单逃脱返回 skip")
+                    self._emit("[step] 菜单逃脱返回 skip")
                     return Action("skip", {})
-                print(f"  [菜单] t={el:.1f}s {label}")   # 关键动作始终打印
-                self._log(f"[step] 菜单逃脱 -> {act.tool} {act.params}")
+                self._emit(f"[菜单] t={el:.1f}s {label}", always=True)
+                self._emit(f"[step] 菜单逃脱 -> {act.tool} {act.params}")
                 return act
 
         refused = self._refusal_text(last_action)
         if refused:
-            self._log(f"[step] 上一步被拒: {refused}")
+            self._emit(f"[step] 上一步被拒: {refused}")
 
         # 2) commit 窗口：上一个宏没跑完 -> skip
         if (self.commit_max_s > 0 and self.run_entry is not None
                 and el + self.lat_est < self.commit_until - 0.05 and delta <= QWEN_BIG_CHANGE and not refused):
-            self._log(f"[step] commit 窗口内 -> skip（宏执行到 {self.commit_until:.1f}s）")
+            self._emit(f"[step] commit 窗口内 -> skip（宏执行到 {self.commit_until:.1f}s）")
             return Action("skip", {})
 
         # 3) 卡死自救 或 调 VLM
@@ -189,38 +212,38 @@ class Agent:
             self.mode = "unstick"
             text = self.unstick_probes[self.unstick_i % len(self.unstick_probes)]
             self.unstick_i += 1
-            print(f"  [卡死] t={el:.1f}s 试 {text}")
-            self._log(f"[step] 卡死自救，候选动作列表={self.unstick_probes}")
+            self._emit(f"[卡死] t={el:.1f}s 试 {text}", always=True)
+            self._emit(f"[step] 卡死自救，候选动作列表={self.unstick_probes}")
         else:
             self.mode = "act"
             view = self.cropper.render_view(frame)
             buf = io.BytesIO()
             view.convert("RGB").save(buf, format="JPEG", quality=85)
             prompt = self._act_prompt(info, el, refused)
-            self._log(f"[VLM 输入] 裁剪后画面={view.size}，prompt 全文:\n{prompt}\n--- prompt 结束 ---")
+            self._emit(f"[VLM 输入] 裁剪后画面={view.size}，prompt 全文:\n{prompt}\n--- prompt 结束 ---")
             try:
                 t_vlm = time.time()
                 raw = self.brain.generate(QWEN_SYSTEM_ACT, [view], prompt, "", self.act_max_tokens, "line")
                 lat = time.time() - t_vlm
-                self._log(f"[VLM 输出] 耗时={lat:.2f}s 原始输出全文: {raw!r}")
+                self._emit(f"[VLM 输出] 耗时={lat:.2f}s 原始输出全文: {raw!r}")
                 data = extract_json(raw)
                 text = json_to_command(data) if data else ""
-                self._log(f"[VLM 解析] JSON={data} -> 命令={text!r}")
+                self._emit(f"[VLM 解析] JSON={data} -> 命令={text!r}")
                 if not text or text == "skip":
-                    print(f"  [VLM {lat:.1f}s 解析失败] {str(raw)[:60]!r}")
+                    self._emit(f"[VLM {lat:.1f}s 解析失败] {str(raw)[:60]!r}", always=True)
                 else:
-                    print(f"  [VLM {lat:.1f}s] {str(raw)[:50]!r} -> {text}")
+                    self._emit(f"[VLM {lat:.1f}s] {str(raw)[:50]!r} -> {text}", always=True)
                     self.decisions.append({"el": el, "lat": lat, "cmd": text})
             except Exception as e:
-                print("[actor error]", e)
-                self._log(f"[VLM 异常] {type(e).__name__}: {e}")
+                self._emit(f"[actor error] {e}", always=True)
+                self._emit(f"[VLM 异常] {type(e).__name__}: {e}")
                 text = ""
 
         ops = parse_qwen_program(text, self.brief)
-        self._log(f"[step] 解析出的 ops: {ops}")
+        self._emit(f"[step] 解析出的 ops: {ops}")
         if not ops and self.log:
             ops = self._last_good()
-            self._log(f"[step] ops 为空，回退到上次有效动作: {ops}")
+            self._emit(f"[step] ops 为空，回退到上次有效动作: {ops}")
         return self._send(ops, el)
 
     # ---------- prompt / 发送 ----------
@@ -245,7 +268,7 @@ class Agent:
         from gga.protocol import Action
         if not ops:
             self.log.append({"t": el, "cmd": "skip", "change": None, "ops": None})
-            self._log(f"[send] 无 ops -> skip")
+            self._emit("[send] 无 ops -> skip")
             return Action("skip", {})
         comp = ProgramCommandCompiler(self.width, self.height, self.table, self.pointer, self.cropper.box)
         action = comp.compile(ops, self.use_sequence)
@@ -254,14 +277,14 @@ class Agent:
         cmd = "; ".join(str(o)[:40] for o in ops)
         self.log.append({"t": el, "cmd": cmd, "change": None, "ops": ops})
         self.log = deque(list(self.log)[-8:], maxlen=8)
-        print(f"  [动作] t={el:.1f}s -> {action.tool} | {cmd[:50]}")
-        self._log(f"[send] 最终 Action: {action.tool} {action.params}")
+        self._emit(f"[动作] t={el:.1f}s -> {action.tool} | {cmd[:50]}", always=True)
+        self._emit(f"[send] 最终 Action: {action.tool} {action.params}")
         return action
 
     def _last_good(self):
         for e in reversed(list(self.log)):
             if e["ops"] and e["change"] is not None and e["change"] >= STATIC_DISTANCE:
-                self._log(f"[last_good] 找到上次有效动作: {e['cmd']} (change={e['change']:.4f})")
+                self._emit(f"[last_good] 找到上次有效动作: {e['cmd']} (change={e['change']:.4f})")
                 return e["ops"]
-        self._log("[last_good] 没找到有效动作")
+        self._emit("[last_good] 没找到有效动作")
         return None

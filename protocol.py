@@ -76,9 +76,21 @@ def parse_game_brief(description: str, controls: str) -> GameBrief:
         if re.search(rf"\b{word}\b", low) and canon not in named:
             named.append(canon)
     letters = sorted({c.lower() for c in re.findall(r"['\"]([A-Za-z0-9])['\"]", text) if c.isalnum()})
-    start_cands = []
-    if "any key" in low:
-        start_cands.append("Space")
+
+    # 明确的开始键：找 "press/hit/tap <键> to start/play/begin" 这种明确表述
+    # 例："Press Space to start" -> explicit_start = ("Space",)
+    # 这样菜单逃脱会优先按 Space，而不是去点鼠标按钮
+    explicit_start = []
+    for m in re.finditer(
+            r"(?:press|hit|tap|push)\s+(?:the\s+)?(?:key\s+)?['\"]?([a-z0-9]+)['\"]?(?:\s+key)?\s+to\s+(?:re)?(?:start|play|begin)",
+            text, re.IGNORECASE):
+        nk = normalize_key_token(m.group(1))
+        if nk and nk not in explicit_start:
+            explicit_start.append(nk)
+    if "any key" in low and "Space" not in explicit_start:
+        explicit_start.append("Space")
+
+    start_cands = list(explicit_start)
     for k in named:
         if k in ("Space", "Enter") and k not in start_cands:
             start_cands.append(k)
@@ -86,7 +98,8 @@ def parse_game_brief(description: str, controls: str) -> GameBrief:
         if fb not in start_cands:
             start_cands.append(fb)
     return GameBrief(arrows, wasd, mouse, right_click, hold_fire, turn_based,
-                     tuple(named), tuple(letters), tuple(start_cands[:6]))
+                     tuple(named), tuple(letters), tuple(start_cands[:6]),
+                     tuple(explicit_start))
 
 
 def sanitize_action(tool, params, width, height, *, coords_are_normalized=True):
