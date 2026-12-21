@@ -33,7 +33,8 @@ COACH_ACT_MAX_AGE_S = 12.0
 QWEN_ANTILOOP_TEMP = 0.35
 
 # ---------- 模型 ----------
-MODEL_ID = "Qwen/Qwen2.5-VL-3B-Instruct"   # 换模型只改这里
+MODEL_ID = "Qwen/Qwen2.5-VL-7B-Instruct"   # 换模型只改这里
+USE_4BIT = True                              # True=用 bitsandbytes 4-bit 量化（T4 单卡能放 7B，约6GB）
 EPISODE_MINUTES = 1                          # 每局时长（分钟）
 
 # ---------- 键名 ----------

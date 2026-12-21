@@ -11,9 +11,9 @@ import re
 
 import torch
 from PIL import Image
-from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
 
-from .config import MODEL_ID
+from .config import MODEL_ID, USE_4BIT
 
 # ---------- 让 3B 输出 JSON 的 prompt（替代官方的命令语言 prompt） ----------
 QWEN_SYSTEM_ACT = (
@@ -43,15 +43,29 @@ QWEN_SYSTEM_PLAN = (
 class HFBackend:
     """VLM 后端，接口对齐官方 brain.generate(system, images, prompt, prefill, max_new, mode)。
 
-    兼容全精度(fp16)和量化版(AWQ/GPTQ)：torch_dtype 用 "auto" 自动判断。
+    USE_4BIT=True 时用 bitsandbytes 4-bit 量化加载（7B 约 6GB，T4 单卡可跑）；
+    False 时用 fp16 全精度加载。
     """
 
     def __init__(self, model_id=None):
         self.model_id = model_id or MODEL_ID
         self.processor = AutoProcessor.from_pretrained(self.model_id, trust_remote_code=True)
-        self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-            self.model_id, device_map='auto', torch_dtype='auto', trust_remote_code=True
-        ).eval()
+        if USE_4BIT:
+            quant = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_compute_dtype=torch.float16,
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_quant_type="nf4",
+            )
+            self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+                self.model_id, device_map='auto', quantization_config=quant,
+                trust_remote_code=True
+            ).eval()
+        else:
+            self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+                self.model_id, device_map='auto', torch_dtype=torch.float16,
+                trust_remote_code=True
+            ).eval()
 
     def generate(self, system, images, prompt, prefill, max_new, mode, temperature=0.0):
         msgs = [{"role": "system", "content": [{"type": "text", "text": system}]}]
