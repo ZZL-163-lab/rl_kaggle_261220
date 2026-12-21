@@ -42,13 +42,16 @@ class MenuEscapeManager:
     """菜单/GameOver 逃脱：开场静态画面依次试开始候选，成功后记住（下次直接重放）。"""
 
     def __init__(self, brief, *, opening_window_s=3.0, start_patience_s=8.0,
-                 escape_every_steps=2, escape_change_thresh=0.08, max_escapes=6):
+                 escape_every_steps=2, escape_change_thresh=0.08, max_escapes=6,
+                 max_attempts=20):
         self.brief = brief
         self.opening_window_s = opening_window_s
         self.start_patience_s = start_patience_s
         self.escape_every_steps = escape_every_steps
         self.escape_change_thresh = escape_change_thresh
         self.max_escapes = max_escapes
+        self.max_attempts = max_attempts
+        self.attempts = 0              # 已经尝试的逃脱次数（防永远抢跑）
         self.opening_scene = None
         self.opening_retired = False
         self.live_motion_accum_s = 0.0
@@ -118,13 +121,18 @@ class MenuEscapeManager:
             self.escapes.pop(0)
 
     def maybe_step_action(self, now_s, scene, width, height):
-        """在菜单上时返回逃脱动作，否则 None。"""
+        """在菜单上时返回逃脱动作，否则 None。试满 max_attempts 次就放弃（交给 VLM）。"""
         from gga.protocol import Action
         if not self.on_menu:
+            return None
+        # 修复：试够了就放弃菜单逃脱，避免永远抢跑堵死 VLM
+        if self.attempts >= self.max_attempts:
+            self.on_menu = False
             return None
         if self._matched_learned is not None and (now_s - self.last_replay_t) >= 1.2:
             esc = self._matched_learned
             self.last_replay_t = now_s
+            self.attempts += 1
             action = sanitize_action(esc.tool, esc.params, width, height, coords_are_normalized=True)
             self.pending = {"scene": scene, "tool": esc.tool, "params": dict(esc.params),
                             "label": esc.label, "sent_t": now_s, "passed_t": None, "learned_ref": esc}
@@ -145,6 +153,7 @@ class MenuEscapeManager:
         all_cands = dynamic + [c for c in self.candidates if c not in dynamic]
         tool, params, label = all_cands[self.cand_idx % len(all_cands)]
         self.cand_idx += 1
+        self.attempts += 1
         action = sanitize_action(tool, params, width, height, coords_are_normalized=True)
         self.pending = {"scene": scene, "tool": tool, "params": dict(params), "label": label,
                         "sent_t": now_s, "passed_t": None, "learned_ref": None}

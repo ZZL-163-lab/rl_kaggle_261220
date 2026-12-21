@@ -19,7 +19,8 @@ from PIL import Image
 from .backend import HFBackend, QWEN_SYSTEM_ACT, extract_json, json_to_command
 from .coach import EpochBackgroundCoach
 from .command import ProgramCommandCompiler, QwenToolTable, parse_qwen_program
-from .config import (QWEN_BIG_CHANGE, QWEN_COMMIT_MAX_S, QWEN_UNSTICK_AFTER, STATIC_DISTANCE)
+from .config import (MENU_MAX_ATTEMPTS, QWEN_BIG_CHANGE, QWEN_COMMIT_MAX_S,
+                     QWEN_UNSTICK_AFTER, STATIC_DISTANCE)
 from .controls import MenuEscapeManager, safe_unstick_probes
 from .protocol import parse_game_brief
 from .vision import GameAreaCropper, Scene
@@ -83,7 +84,8 @@ class Agent:
         self.height = int(info.get("height") or 720)
         self.brief = parse_game_brief(self.desc_text, self.controls_text)
         self.unstick_probes = safe_unstick_probes(self.brief)
-        self.start_mgr = (MenuEscapeManager(self.brief, start_patience_s=6.0, escape_every_steps=2)
+        self.start_mgr = (MenuEscapeManager(self.brief, start_patience_s=6.0, escape_every_steps=2,
+                                            max_attempts=MENU_MAX_ATTEMPTS)
                           if self.enable_start_step else None)
         self.cropper = GameAreaCropper(enabled=self.enable_crop)
         self.steps = 0

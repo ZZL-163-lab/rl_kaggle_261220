@@ -13,8 +13,9 @@ QWEN_TRAIL_HOLD_MS = 1600      # 最后一个 hold 无 ms 时的默认时长
 QWEN_MAX_PROGRAM_MS = 5000     # sequence 宏最长时长
 QWEN_IMG_SIDE = 1024           # 喂模型前截图边长
 QWEN_BIG_CHANGE = 0.22         # 画面剧变阈值
-QWEN_UNSTICK_AFTER = 6         # 连续 N 步画面没动 -> 卡死自救
+QWEN_UNSTICK_AFTER = 12        # 连续 N 步画面没动 -> 卡死自救（放宽，兼容慢节奏/回合制）
 QWEN_COMMIT_MAX_S = 1.5        # 宏最多占用时长
+MENU_MAX_ATTEMPTS = 20         # 菜单逃脱最多试 N 次，超了就放弃、交给 VLM
 
 # ---------- 裁剪 ----------
 QWEN_CROP_TOL = 20
