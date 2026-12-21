@@ -41,13 +41,16 @@ QWEN_SYSTEM_PLAN = (
 
 
 class HFBackend:
-    """3B 后端，接口对齐官方 brain.generate(system, images, prompt, prefill, max_new, mode)。"""
+    """VLM 后端，接口对齐官方 brain.generate(system, images, prompt, prefill, max_new, mode)。
+
+    兼容全精度(fp16)和量化版(AWQ/GPTQ)：torch_dtype 用 "auto" 自动判断。
+    """
 
     def __init__(self, model_id=None):
         self.model_id = model_id or MODEL_ID
         self.processor = AutoProcessor.from_pretrained(self.model_id, trust_remote_code=True)
         self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-            self.model_id, device_map='auto', torch_dtype=torch.float16, trust_remote_code=True
+            self.model_id, device_map='auto', torch_dtype='auto', trust_remote_code=True
         ).eval()
 
     def generate(self, system, images, prompt, prefill, max_new, mode, temperature=0.0):
