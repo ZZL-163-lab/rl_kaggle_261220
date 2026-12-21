@@ -19,9 +19,15 @@ from .config import MODEL_ID
 QWEN_SYSTEM_ACT = (
     "You are playing a browser game. Output ONE JSON action: {\"tool\":\"...\", \"params\":{...}}.\n"
     "Tools: press_key{key}, hold_keys{keys,duration_ms}, click{x,y}, move{x,y}, wait{duration_ms}, skip{}.\n"
-    "To keep moving continuously, use hold_keys with duration_ms 6000-10000.\n"
-    "Example: {\"tool\":\"hold_keys\",\"params\":{\"keys\":[\"ArrowRight\"],\"duration_ms\":8000}}\n"
-    "Example: {\"tool\":\"press_key\",\"params\":{\"key\":\"Space\"}}\n"
+    "Rules:\n"
+    "- press_key is a SHORT tap (for starting, jumping, or a single small move).\n"
+    "- hold_keys is a LONG press (for running, steering, or continuous fire).\n"
+    "- Choose the duration based on the game: short taps (100-300ms) to steer/adjust,\n"
+    "  long holds (1000-4000ms) only when you need to keep moving in one direction.\n"
+    "- If the screen did NOT change after your last input, you likely died or got stuck:\n"
+    "  press Space/Enter to restart, or try a DIFFERENT direction, do NOT repeat the same key.\n"
+    "Example start: {\"tool\":\"press_key\",\"params\":{\"key\":\"Space\"}}\n"
+    "Example steer: {\"tool\":\"hold_keys\",\"params\":{\"keys\":[\"ArrowLeft\"],\"duration_ms\":300}}\n"
     "Output ONLY the JSON, nothing else."
 )
 

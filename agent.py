@@ -134,6 +134,27 @@ class Agent:
             return str(last.get("error") or "refused")[:160]
         return ""
 
+    @staticmethod
+    def _describe_ops(ops):
+        """把 ops 列表转成人话描述（供 prompt 反馈和日志用）。"""
+        parts = []
+        for o in ops:
+            if o["op"] == "hold":
+                keys = "+".join(o["keys"]) or "无键"
+                ms = o["ms"] or 0
+                parts.append(f"按住 {keys} {ms}ms")
+            elif o["op"] == "tap":
+                parts.append(f"按 {o['key']} {o['n']}下")
+            elif o["op"] == "click":
+                parts.append(f"点击 ({o['xy'][0]},{o['xy'][1]})")
+            elif o["op"] == "move":
+                parts.append(f"移动鼠标到 ({o['xy'][0]},{o['xy'][1]})")
+            elif o["op"] == "wait":
+                parts.append(f"等待 {o['ms']}ms")
+            else:
+                parts.append(str(o)[:30])
+        return "; ".join(parts) if parts else "无动作"
+
     # ---------- 主接口 ----------
     def step(self, obs, tools):
         from gga.protocol import Action
@@ -253,10 +274,15 @@ class Agent:
                  f"Game time: {el:.0f}s"]
         if self.notes:
             parts.append(f"Coach notes: {self.notes}")
-        parts.append("Recent inputs (screen change):")
+        parts.append("Recent actions and their effect (did the screen change?):")
         for e in list(self.log)[-4:]:
-            ch = "?" if e["change"] is None else f"{100 * e['change']:.0f}%"
-            parts.append(f"  t={e['t']:.0f}s: {e['cmd'][:50]} -> {ch}")
+            if e["change"] is None:
+                eff = "未知"
+            elif e["change"] >= 0.02:
+                eff = "画面变了(动作有效)"
+            else:
+                eff = "画面没变(可能死了/卡住了)"
+            parts.append(f"  t={e['t']:.0f}s: {e['cmd']} -> {eff}")
         if refused:
             parts.append(f"WARNING: refused {refused}")
         if self.frozen >= 3:
@@ -274,7 +300,7 @@ class Agent:
         action = comp.compile(ops, self.use_sequence)
         self.pointer = (comp.px, comp.py)
         self.last_tool = action.tool
-        cmd = "; ".join(str(o)[:40] for o in ops)
+        cmd = self._describe_ops(ops)
         self.log.append({"t": el, "cmd": cmd, "change": None, "ops": ops})
         self.log = deque(list(self.log)[-8:], maxlen=8)
         self._emit(f"[动作] t={el:.1f}s -> {action.tool} | {cmd[:50]}", always=True)
