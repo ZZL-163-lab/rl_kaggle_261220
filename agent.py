@@ -27,10 +27,14 @@ from .vision import GameAreaCropper, Scene
 
 
 class Agent:
-    def __init__(self, verbose=False, log_file=None):
-        """verbose=True 屏幕打印大量诊断；log_file 指定文件路径则所有日志写文件。"""
+    def __init__(self, verbose=False, log_file=None, debug_dir=None):
+        """verbose=True 屏幕打印大量诊断；log_file 写日志文件；debug_dir 保存截图+推理供可视化。"""
         self.verbose = verbose
         self.log_file = log_file
+        self.debug_dir = Path(debug_dir) if debug_dir else None
+        if self.debug_dir:
+            self.debug_dir.mkdir(parents=True, exist_ok=True)
+        self.debug_records = []
         self._fh = None
         if self.log_file:
             p = Path(self.log_file)
@@ -240,6 +244,14 @@ class Agent:
         else:
             self.mode = "act"
             view = self.cropper.render_view(frame)
+            # 调试可视化：保存模型看到的画面（裁剪后）
+            shot_name = ""
+            if self.debug_dir:
+                shot_name = f"step{self.steps:04d}_el{el:05.1f}s.png"
+                try:
+                    view.convert("RGB").save(self.debug_dir / shot_name)
+                except Exception:
+                    shot_name = ""
             buf = io.BytesIO()
             view.convert("RGB").save(buf, format="JPEG", quality=85)
             prompt = self._act_prompt(info, el, refused)
@@ -257,6 +269,12 @@ class Agent:
                 else:
                     self._emit(f"[VLM {lat:.1f}s] {str(raw)[:50]!r} -> {text}", always=True)
                     self.decisions.append({"el": el, "lat": lat, "cmd": text})
+                # 调试可视化：记录这一步的截图 + 推理
+                if self.debug_dir:
+                    self.debug_records.append({
+                        "step": self.steps, "el": el, "shot": shot_name,
+                        "prompt": prompt, "raw": raw, "cmd": text, "lat": lat,
+                    })
             except Exception as e:
                 self._emit(f"[actor error] {e}", always=True)
                 self._emit(f"[VLM 异常] {type(e).__name__}: {e}")
@@ -274,6 +292,17 @@ class Agent:
         parts = [f"Brief: {info.get('description', '')}",
                  f"Controls: {info.get('controls', '')}",
                  f"Game time: {el:.0f}s"]
+        # 根据说明书解析，明确告诉模型该用什么控制方式（强化，防止它瞎点/瞎按）
+        ctrl = []
+        if self.brief.arrows:
+            ctrl.append("arrow keys (ArrowUp/ArrowDown/ArrowLeft/ArrowRight)")
+        if self.brief.wasd:
+            ctrl.append("WASD keys (w/a/s/d)")
+        if self.brief.mouse:
+            ctrl.append("mouse (click/move)")
+        if ctrl:
+            parts.append("CONTROL HINT: this game is played with " + " and ".join(ctrl)
+                         + ". Use ONLY these controls; do NOT use other input types.")
         if self.notes:
             parts.append(f"Coach notes: {self.notes}")
         parts.append("Recent actions and their effect (did the screen change?):")
